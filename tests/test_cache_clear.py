@@ -257,8 +257,10 @@ def test_clear_cached_state_resets_the_whole_reward_ledger_in_place():
     ledger.announced["group"] = 3
     ledger.stale["group"] = (None,) * 4
     ledger.uncredited["group"] = ((None,) * 4, None, True)
+    ledger.retry_lanes["group"] = None
 
     service.clear_cached_state()
 
     assert service._reward_ledger is ledger
     assert not ledger.announced and not ledger.stale and not ledger.uncredited
+    assert not ledger.retry_lanes

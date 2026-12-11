@@ -174,8 +174,9 @@ Pikachu badge) once the campaign has progress, so until then its rewards count a
 Twitch's announcement of the Pokemon chat badges says an evolution progresses only once the
 earlier badge is equipped in the Drops panel below chat; TDM cannot see or change that. A
 goal Twitch does not credit in two attempts of 15 minutes is paused for up to 6 hours and
-then tried again. Watching Twitch yourself on the same account while TDM mines can pause a
-goal the same way. After equipping a badge, use **Clear All Cache** or restart TDM to try
+then tried again. An inventory refresh can shorten this pause if the campaign ends sooner
+or the goal requires more watch time. Watching Twitch yourself on the same account while
+TDM mines can pause a goal the same way. After equipping a badge, use **Clear All Cache** or restart TDM to try
 it at once.
 Daily goals wait in Inventory until Twitch opens the next window. Once Twitch lists a
 campaign as completed, after its last grant, TDM stops mining it and leaves it out of

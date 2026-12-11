@@ -117,7 +117,7 @@ class InventoryService:
         for part in (
             self._reward_ledger.announced, self._reward_ledger.stale, self._reward_ledger.uncredited,
             self._reward_ledger.pending_history, self._reward_ledger.pending_alerts,
-            self._reward_ledger.claim_attempts,
+            self._reward_ledger.claim_attempts, self._reward_ledger.retry_lanes,
         ):
             part.clear()
 

@@ -1600,6 +1600,56 @@ def test_the_retry_never_skips_the_last_finishable_attempt():
     )
 
 
+def test_shortened_campaign_releases_hold_for_last_attempt():
+    twitch, ledger = _twitch(), RewardLedger()
+    _hold(twitch, ledger, BELOW)
+    # 50 minutes of work still fit, but not the extra 15 minutes of slack.
+    data = {**_data(), "endsAt": _iso(timedelta(minutes=60))}
+    drop = _drop(_uncredited_build(twitch, ledger, BELOW, data))
+    assert drop.can_earn()
+    assert drop.real_current_minutes == 10
+    assert GROUP_ID not in ledger.uncredited
+
+
+@pytest.mark.parametrize("reading", [BELOW, None])
+def test_rebuilt_hold_can_shorten_but_never_extend(reading):
+    twitch, ledger = _twitch(), RewardLedger()
+    data = _data([_group(), _group("g2")])
+    _hold(twitch, ledger, reading, data=data)
+    shorter = {**data, "endsAt": _iso(timedelta(minutes=90))}
+    campaign = _uncredited_build(twitch, ledger, reading, shorter)
+    assert list(campaign.timed_drops) == [GROUP_ID]
+    retry = campaign.ends_at - timedelta(minutes=(50 if reading else 60) + MAX_EXTRA_MINUTES)
+    assert _drop(campaign).starts_at == retry
+    assert ledger.uncredited[GROUP_ID][1] == retry
+    assert _drop(_uncredited_build(twitch, ledger, reading, data)).starts_at == retry
+
+
+def test_releasing_a_hold_retries_the_same_lane_when_progress_is_missing():
+    twitch, ledger = _twitch(), RewardLedger()
+    _hold(twitch, ledger, BELOW)
+    data = _data([_group("other"), _group()])
+    data["endsAt"] = _iso(timedelta(minutes=70))
+    for _ in range(2):
+        campaign = _uncredited_build(twitch, ledger, None, data)
+        assert list(campaign.timed_drops) == [GROUP_ID]
+        assert _drop(campaign).can_earn()
+        assert _drop(campaign).real_current_minutes == 0
+    assert GROUP_ID not in ledger.uncredited
+    assert ledger.retry_lanes[GROUP_ID] == campaign.ends_at
+    campaign.apply_reward_progress(BELOW, _channel(twitch))
+    assert not ledger.retry_lanes
+
+
+def test_larger_goal_brings_existing_retry_forward():
+    twitch, ledger = _twitch(), RewardLedger()
+    data = {**_data(), "endsAt": _iso(timedelta(hours=3))}
+    _hold(twitch, ledger, BELOW, data=data)
+    data["rewardGroups"] = [_group(goal=120)]
+    campaign = _uncredited_build(twitch, ledger, BELOW, data)
+    assert _drop(campaign).starts_at == campaign.ends_at - timedelta(minutes=110 + MAX_EXTRA_MINUTES)
+
+
 def test_no_hold_when_the_last_finishable_start_has_passed():
     twitch, ledger = _twitch(), RewardLedger()
     ledger.uncredited[GROUP_ID] = (BELOW_SIGNATURE, datetime.now(timezone.utc) + timedelta(hours=6), False)

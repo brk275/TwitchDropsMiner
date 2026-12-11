@@ -926,9 +926,12 @@ progress to an ignored drop while the miner intentionally targets another reward
   entry (not held, until 6 hours ahead) and the next reload mines the group again; a second
   cutoff with the same reading makes it a hold, with until at most `UNCREDITED_RETRY` (6
   hours) ahead and never later than the last start that can still finish before the campaign
-  ends, with one cutoff of slack. A rebuild with that reading holds the group until then, or
-  until the reading changes (a missing window is ignored either way), and does not show it
-  as claimed. An entry past its until is dropped, pending ones too. On a rebuild, a missing
+  ends, with one cutoff of slack. Recheck that bound on rebuild for a mineable group:
+  shorten or release a hold when needed, never extend it. A rebuild with that reading holds
+  the group until then or until the reading changes (a missing window is ignored either way),
+  and does not show it as claimed. If released early without a reading, prefer that lane
+  over unstarted alternatives until a reading arrives, the old retry time or campaign end.
+  An entry past its until is dropped, pending ones too. On a rebuild, a missing
   reading keeps an entry recorded from a real one; the ticks of a campaign built without a
   reading replace a pending entry (one extra cycle before the hold). Only a mineable state is held: granted, unfinishable
   and waiting-window states stay as they were. A held group that has no reading keeps its
