@@ -311,7 +311,11 @@ class InventoryService:
                     if gid in campaign.timed_drops or gid not in self._reward_ledger.announced:
                         continue
                     reading = progress.get(gid)
-                    if reading and reading.get("grantCount") != self._reward_ledger.announced[gid]:
+                    pending = self._reward_ledger.pending_history.get(gid)
+                    if reading and (
+                        reading.get("grantCount") != self._reward_ledger.announced[gid]
+                        or (pending is not None and pending.needs_metadata)
+                    ):
                         previous = build_campaign({**data, "rewardGroups": [group]})
                         if previous is not None:
                             previous.queue_new_grants()

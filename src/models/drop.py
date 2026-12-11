@@ -508,6 +508,9 @@ class TimedDrop(BaseDrop):
         # A daily goal repeats under one drop ID, so each grant gets its own history entry.
         return self._twitch.drop_history.record(self, self.campaign, f"{self.id}#{number}")
 
+    def has_grant_entry(self, number: int) -> bool:
+        return self._twitch.drop_history.has_entry(f"{self.id}#{number}")
+
     async def announce_grant(self, number: int) -> None:
         """Notify about a reward Twitch has already granted."""
         await self._announce_claim(f"#{number}")

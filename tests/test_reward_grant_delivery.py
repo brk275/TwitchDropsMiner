@@ -144,6 +144,53 @@ async def test_impossible_grant_jump_does_not_replay_history_or_swallow_next_rea
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("corrected_count", [2, 3])
+async def test_corrected_reward_metadata_unblocks_pending_history(tmp_path, corrected_count):
+    service, twitch = _inventory_service(tmp_path)
+    reading = {"status": "IN_PROGRESS", "currentMinutesWatched": 10, "grantCount": 1}
+    await _reload(service, twitch, _data(), reading)
+    broken = _data()
+    broken["rewardGroups"][0]["rewards"][0]["name"] = "\ud800"
+    await _reload(service, twitch, broken, {**reading, "grantCount": 2})
+    assert DropHistory(tmp_path).total_count == 0
+    twitch.print.assert_not_called()
+
+    # A stale snapshot does not confirm the outstanding grant.
+    await _reload(service, twitch, _data(), reading)
+    assert DropHistory(tmp_path).total_count == 0
+    await _reload(service, twitch, _data(), {**reading, "grantCount": 2**31})
+    assert DropHistory(tmp_path).total_count == 0
+    corrected = {**reading, "grantCount": corrected_count}
+    for _ in range(2):
+        await _reload(service, twitch, _data(), corrected)
+    entries = DropHistory(tmp_path).get_entries()
+    assert [e["id"] for e in entries] == [
+        f"{GROUP_ID}#{number}" for number in range(corrected_count, 1, -1)
+    ]
+    assert all(e["benefits"] == ["GTA DVD Chest"] for e in entries)
+    assert twitch.print.call_count == corrected_count - 1
+    assert not service._reward_ledger.pending_history
+
+
+@pytest.mark.asyncio
+async def test_corrected_metadata_recovers_unselected_lane(tmp_path):
+    service, twitch = _inventory_service(tmp_path)
+    reading = {"status": "IN_PROGRESS", "currentMinutesWatched": 10, "grantCount": 1}
+    await _reload(service, twitch, _data(), reading)
+    broken = _data()
+    broken["rewardGroups"][0]["rewards"][0]["name"] = "\ud800"
+    final = {"status": "FULFILLED", "grantCount": 2}
+    await _reload(service, twitch, broken, final)
+    assert DropHistory(tmp_path).total_count == 0
+    data = _data([_group(), _group("other")])
+    await _reload(service, twitch, data, final)
+    assert list(twitch.inventory[0].timed_drops) == ["other"]
+    [entry] = DropHistory(tmp_path).get_entries()
+    assert entry["id"] == f"{GROUP_ID}#2"
+    twitch.print.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_failed_atomic_history_write_retries_without_duplicate_alerts(tmp_path):
     service, twitch = _inventory_service(tmp_path)
     ledger = service._reward_ledger
@@ -156,6 +203,9 @@ async def test_failed_atomic_history_write_retries_without_duplicate_alerts(tmp_
     twitch.print.assert_not_called()
 
     blocked_temp_file.rmdir()
+    # A disk error leaves the original entry in memory. Keep its alert consistent.
+    _granted_build(2, twitch, ledger=ledger)
+    assert ledger.pending_history[GROUP_ID].drop.campaign is updated
     await ledger.announce_pending()
     await ledger.announce_pending()
     assert [e["id"] for e in DropHistory(tmp_path).get_entries()] == [f"{GROUP_ID}#2"]

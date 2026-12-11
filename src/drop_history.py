@@ -74,6 +74,10 @@ class DropHistory:
     # Public API
     # ------------------------------------------------------------------
 
+    def has_entry(self, entry_id: str) -> bool:
+        """Include accepted entries still waiting for a successful disk write."""
+        return any(e["id"] == entry_id for e in self._entries)
+
     def record(
         self, drop: TimedDrop, campaign: DropsCampaign, entry_id: str | None = None
     ) -> bool:
@@ -85,7 +89,7 @@ class DropHistory:
         drop_id: str = entry_id or drop.id
 
         # Skip if this drop was already recorded (e.g. restart replaying events)
-        if any(e["id"] == drop_id for e in self._entries):
+        if self.has_entry(drop_id):
             logger.debug(f"Drop {drop_id} already in history, skipping.")
             if self._dirty:
                 self._dirty = not self._save(self._entries)
