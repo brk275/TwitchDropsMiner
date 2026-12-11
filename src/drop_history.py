@@ -114,6 +114,10 @@ class DropHistory:
             "campaign_id": campaign.id,
         }
 
+        # One unreadable entry would quarantine the entire file on restart.
+        if not self._valid_entry(entry):
+            logger.warning("Skipped invalid drop history entry.")
+            return False
         self._entries.append(entry)
         self._dirty = not self._save(self._entries)
         if not self._dirty:
@@ -263,11 +267,14 @@ class DropHistory:
             return False
         text_fields = ("id", "claimed_at", "game", "campaign", "drop_name", "campaign_id")
         fields = (entry[field] for field in text_fields)
-        for value in chain(fields, benefits):
-            if not isinstance(value, str):
-                return False
-            value.encode("utf-8")
-        return datetime.fromisoformat(entry["claimed_at"]).tzinfo is not None
+        try:
+            for value in chain(fields, benefits):
+                if not isinstance(value, str):
+                    return False
+                value.encode("utf-8")
+            return datetime.fromisoformat(entry["claimed_at"]).tzinfo is not None
+        except ValueError:
+            return False
 
     def _quarantine(self) -> None:
         """Move the unusable file to a new backup path in the same directory."""

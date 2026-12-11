@@ -31,6 +31,11 @@ NO_READING: tuple[object, ...] = (None, None, None, None)
 MAX_GQL_INT = 2**31 - 1
 
 
+def _latest_retry(ends_at: datetime, remaining: int) -> datetime:
+    """Reserve the remaining watch time plus one cutoff without credit."""
+    return ends_at - timedelta(minutes=remaining + MAX_EXTRA_MINUTES)
+
+
 def _reward_timestamp(value: object, *, assume_utc: bool = False) -> datetime | None:
     if not isinstance(value, str):
         return None
@@ -98,6 +103,8 @@ class RewardLedger:
     uncredited: dict[str, tuple[tuple[object, ...], datetime, bool]] = field(
         default_factory=dict
     )
+    # Keep the selected lane, not a progress estimate, when a hold ends early.
+    retry_lanes: dict[str, datetime] = field(default_factory=dict)
 
     async def announce_pending(self) -> None:
         """Persist a bounded batch of confirmed grants, then attempt each queued alert once."""
@@ -332,9 +339,9 @@ class RewardCampaign(DropsCampaign):
                 return 7
             if progress is None:
                 held = ledger.uncredited.get(group["id"])
-                # A held lane stays chosen: Twitch credits whichever lane the account can
-                # progress, so cycling through every unstarted lane would only retry them all.
                 if held is not None and held[2] and wait == held[1]:
+                    return 4
+                if not granted and wait is None and group["id"] in ledger.retry_lanes:
                     return 4
                 return 5 if not granted and wait is None else 7
             if not granted:
@@ -453,6 +460,9 @@ class RewardCampaign(DropsCampaign):
     ) -> tuple[int, bool, datetime | None] | None:
         goal = group["unlockRequirements"]["minuteWatchedGoal"]
         state = cls.reward_state(progress, goal, ends_at, window_end, starts_at=starts_at)
+        retry_end = ledger.retry_lanes.get(group["id"])
+        if retry_end is not None and (progress is not None or retry_end <= datetime.now(UTC)):
+            del ledger.retry_lanes[group["id"]]
         attempt = ledger.claim_attempts.get(group["id"])
         if attempt is not None:
             window = _reward_timestamp(window_end, assume_utc=True)
@@ -487,10 +497,20 @@ class RewardCampaign(DropsCampaign):
             keeps = (progress is None and signature != NO_READING) or cls._matches_hold(
                 signature, current
             )
-            if until <= datetime.now(UTC) or not keeps:
+            now = datetime.now(UTC)
+            if until <= now or not keeps:
                 del ledger.uncredited[group["id"]]
             elif held and not state[1] and state[2] is None:
-                # Mineable now but not credited: the drop starts when the retry is due.
+                # A refreshed deadline or goal can bring the last attempt forward.
+                latest = _latest_retry(ends_at, goal - state[0])
+                if latest <= now:
+                    del ledger.uncredited[group["id"]]
+                    if progress is None:
+                        ledger.retry_lanes[group["id"]] = min(until, ends_at)
+                    return state
+                if latest < until:
+                    until = latest
+                    ledger.uncredited[group["id"]] = (signature, until, held)
                 return state[0], False, until
         return state
 
@@ -569,13 +589,9 @@ class RewardCampaign(DropsCampaign):
             return
         if entry[2]:
             return
-        # Never skip the last attempt that can still finish before the campaign ends (one
-        # cutoff of slack, since a retry may spend that long without credit).
         retry_at = min(
             now + UNCREDITED_RETRY,
-            self.ends_at - timedelta(
-                minutes=drop.required_minutes - drop.real_current_minutes + MAX_EXTRA_MINUTES
-            ),
+            _latest_retry(self.ends_at, drop.required_minutes - drop.real_current_minutes),
         )
         if retry_at <= now:
             return
@@ -600,6 +616,7 @@ class RewardCampaign(DropsCampaign):
                 )
             return
         gid = drop.id
+        self._ledger.retry_lanes.pop(gid, None)
         grants = self._grant_count(progress, drop.required_minutes, self.ends_at - self.starts_at)
         minutes = progress.get("currentMinutesWatched")
         if (
