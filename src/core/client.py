@@ -26,6 +26,7 @@ from src.config import (
     State,
     WebsocketTopic,
 )
+from src.config.constants import MINING_LOOKAHEAD
 from src.config.paths import DATA_DIR
 from src.diagnostics import Diagnostics
 from src.drop_history import DropHistory
@@ -648,7 +649,7 @@ class Twitch:
                 # figure out which games we want based on selected priorities
                 self.wanted_games.clear()
                 games_to_watch: list[str] = self.settings.games_to_watch
-                next_hour: datetime = datetime.now(UTC) + timedelta(hours=1)
+                next_hour: datetime = datetime.now(UTC) + MINING_LOOKAHEAD
                 logger.info("games_to_watch: %s", games_to_watch)
                 logger.info("priority_list_only: %s", self.settings.priority_list_only)
                 logger.info(
@@ -754,7 +755,7 @@ class Twitch:
                 no_acl: set[Game] = set()
                 flagless: set[Game] = set()
                 acl_channels: set[Channel] = set()
-                next_hour = datetime.now(UTC) + timedelta(hours=1)
+                next_hour = datetime.now(UTC) + MINING_LOOKAHEAD
                 for campaign in self.inventory:
                     if campaign.game in self.wanted_games and campaign.can_earn_within(next_hour):
                         if campaign.allowed_channels:
@@ -863,7 +864,7 @@ class Twitch:
                 watching_channel = self.watching_channel.get_with_default(None)
                 if watching_channel is not None:
                     new_watching: Channel | None = channels.get(watching_channel.id)
-                    if new_watching is not None and self.can_watch(new_watching):
+                    if new_watching is not None and self.can_keep_watching(new_watching):
                         self.watch(new_watching, update_status=False)
                     # If channel not found, CHANNEL_SWITCH will handle selecting a new one
                     del new_watching
@@ -899,29 +900,20 @@ class Twitch:
                 # Handle user selection
                 if selected_channel is not None and self.can_watch(selected_channel):
                     # Check if this is a game change -> enter manual mode
-                    if watching_channel and selected_channel.game != watching_channel.game:
+                    if self.is_manual_mode() or (watching_channel and selected_channel.game != watching_channel.game):
                         self.enter_manual_mode(selected_channel)
                     self._channel_service.record_watch(selected_channel, picked=True)
                     new_watching = selected_channel
                 # Handle manual mode
                 elif self.is_manual_mode():
                     # Try to stay on manual target channel
-                    if self._manual_target_channel and self.can_watch(self._manual_target_channel):
+                    if self._manual_target_channel and self.can_keep_watching(self._manual_target_channel):
                         new_watching = self._manual_target_channel
                     else:
-                        # Manual channel offline, find another channel for same game
+                        # The streamer may have gone offline or changed games.
                         for channel in channels.values():
-                            if channel.game == self._manual_target_game and self.can_watch(channel):
+                            if self.can_keep_watching(channel):
                                 new_watching = channel
-                                self._manual_target_channel = channel
-                                game_name = (
-                                    self._manual_target_game.name
-                                    if self._manual_target_game
-                                    else "Unknown"
-                                )
-                                logger.info(
-                                    f"Manual mode: switching to {channel.name} (same game: {game_name})"
-                                )
                                 break
                         # No channels available for manual game -> exit manual mode
                         if new_watching is None:
@@ -944,7 +936,7 @@ class Twitch:
                     ) is not None:
                         active_drop.display(countdown=False, subone=True)
                     self._state_change.clear()
-                elif watching_channel is not None and self.can_watch(watching_channel):
+                elif watching_channel is not None and self.can_keep_watching(watching_channel):
                     # Continue watching current channel
                     if self.is_manual_mode() and self._manual_target_game:
                         status_text = f"🎯 Manual Mode: Watching {watching_channel.name} for {self._manual_target_game.name}"
@@ -973,6 +965,10 @@ class Twitch:
         """Delegate to WatchService."""
         return self.is_mining_time() and self._watch_service.can_watch(channel)
 
+    def can_keep_watching(self, channel: Channel) -> bool:
+        """Automatic retention must honor the selected game, unlike an explicit pick."""
+        return (not self.is_manual_mode() or channel.game == self._manual_target_game) and self.can_watch(channel)
+
     def should_switch(self, channel: Channel) -> bool:
         """Keep live updates within manual targeting before automatic ranking."""
         if self.is_manual_mode():
@@ -981,16 +977,18 @@ class Twitch:
             watching = self.watching_channel.get_with_default(None)
             # Match CHANNEL_SWITCH: retain a valid manual stream, or fail over
             # within its game. The state machine owns exiting manual mode.
-            return (
-                watching is None
-                or watching.game != self._manual_target_game
-                or not self.can_watch(watching)
-            )
+            return watching is None or not self.can_keep_watching(watching)
         return self._watch_service.should_switch(channel)
 
     def watch(self, channel: Channel, *, update_status: bool = True) -> None:
         """Delegate to WatchService."""
         if self.is_mining_time():
+            # A silent relink during discovery is not a new selection.
+            if (
+                update_status and self.is_manual_mode()
+                and channel != self._manual_target_channel and channel.game == self._manual_target_game
+            ):
+                self.enter_manual_mode(channel)
             self._watch_service.watch(channel, update_status=update_status)
 
     def stop_watching(self) -> None:
