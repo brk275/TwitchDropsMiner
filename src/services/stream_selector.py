@@ -116,9 +116,9 @@ class StreamSelector:
         now = datetime.now(UTC)
         next_hour = now + timedelta(hours=1)
 
+        policy = RewardPriority(settings)
         for game_name in games_to_watch:
-            wanted_campaigns = []
-            game_obj = None
+            groups: dict[int, dict] = {}
             game_name_lower = game_name.lower()
 
             # Find all campaigns for this game
@@ -126,41 +126,31 @@ class StreamSelector:
                 if campaign.game.name.lower() != game_name_lower:
                     continue
 
-                if game_obj is None:
-                    game_obj = campaign.game
-
-                if not campaign.can_earn_within(next_hour):
+                category = campaign.game
+                if category.id in queued_ids or not campaign.can_earn_within(next_hour):
                     continue
-
-                wanted_drops = self._get_wanted_drops(campaign, mining_benefits, now, RewardPriority(settings))
-
-                if len(wanted_drops) > 0:
-                    wanted_campaigns.append(
-                        {
-                            "id": campaign.id,
-                            "name": campaign.name,
-                            "url": campaign.campaign_url,
-                            "drops": wanted_drops,
-                        }
-                    )
-
-            if len(wanted_campaigns) > 0:
-                if game_obj is not None:
-                    if game_obj.id in queued_ids:
-                        continue
-                    queued_ids.add(game_obj.id)
-                wanted_games.append(
-                    {
-                        "game_id": game_obj.id if game_obj else None,
+                wanted_drops = self._get_wanted_drops(campaign, mining_benefits, now, policy)
+                if not wanted_drops:
+                    continue
+                # Saved priorities match names, but channel eligibility uses Twitch IDs.
+                if category.id not in groups:
+                    groups[category.id] = {
+                        "game_id": category.id,
                         "game_name": game_name,
-                        "game_icon": game_obj.box_art_url if game_obj else None,
-                        "game_obj": game_obj,
-                        "campaigns": wanted_campaigns,
+                        "game_icon": category.box_art_url,
+                        "game_obj": category,
+                        "campaigns": [],
                     }
-                )
+                groups[category.id]["campaigns"].append({
+                    "id": campaign.id,
+                    "name": campaign.name,
+                    "url": campaign.campaign_url,
+                    "drops": wanted_drops,
+                })
+            wanted_games.extend(groups.values())
+            queued_ids.update(groups)
 
         self._append_unlisted_games(wanted_games, settings, campaigns, now, next_hour)
-        policy = RewardPriority(settings)
         if policy.enabled:
             selected = {name.lower() for name in settings.games_to_watch}
             def key(game):
@@ -182,10 +172,24 @@ class StreamSelector:
         self, settings: Settings, campaigns: list[DropsCampaign],
         order: TemporaryGameOrder | None = None,
     ) -> list[dict]:
-        return [
-            {**game, "game_obj": None}
-            for game in self._get_wanted_game_tree(settings, campaigns, order)
-        ]
+        # The dashboard reorders names, not IDs. Expose one draggable row per
+        # name without attributing the combined campaigns to a single category.
+        rows: dict[str, dict] = {}
+        for game in self._get_wanted_game_tree(settings, campaigns, order):
+            key = game["game_name"].casefold()
+            if key not in rows:
+                rows[key] = {**game, "game_obj": None}
+                continue
+            row = rows[key]
+            if row["game_id"] is not None:
+                for campaign in row["campaigns"]:
+                    campaign["game_id"] = row["game_id"]
+                row["game_id"] = None
+                row["game_icon"] = None
+            row["campaigns"].extend(
+                {**campaign, "game_id": game["game_id"]} for campaign in game["campaigns"]
+            )
+        return list(rows.values())
 
     def get_wanted_games(
         self, settings: Settings, campaigns: list[DropsCampaign],

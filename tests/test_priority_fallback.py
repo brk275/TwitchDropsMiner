@@ -12,6 +12,7 @@ from src.core.client import Twitch
 from src.models.campaign import DropsCampaign
 from src.models.channel import Channel, Stream
 from src.services.channel_service import ChannelService
+from src.services.game_order import TemporaryGameOrder
 from src.services.stream_selector import StreamSelector
 from src.services.watch_service import WatchService
 from tests.test_watch_drop_filtering import _drop as watch_drop
@@ -222,6 +223,40 @@ def _channel(twitch, channel_id, game, *, online=True, drops_enabled=True):
         channel._stream = Stream(channel, id=channel_id, game=game, viewers=10, title="Live")
         channel._stream.drops_enabled = drops_enabled
     return channel
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("linked", [True, False])
+def test_same_name_categories_keep_their_eligible_campaigns_and_channels(strict, linked):
+    settings = _settings("SHARED", "Next", "shared", priority_list_only=strict)
+    inventory = [
+        _campaign("first", "Shared", game_id=1, settings=settings, linked=linked),
+        _campaign("second", "Shared", game_id=2, settings=settings),
+        _campaign("next", "Next", game_id=3, settings=settings),
+        _campaign("another", "Shared", game_id=2, settings=settings),
+    ]
+    selector = StreamSelector()
+    tree = selector.get_wanted_game_tree(settings, inventory)
+    assert _names(tree) == ["SHARED", "Next"]
+    assert tree[0]["game_id"] == (None if linked else 2)
+    expected = [(1, "first")] if linked else []
+    expected.extend([(2, "second"), (2, "another")])
+    assert [(c.get("game_id", tree[0]["game_id"]), c["id"]) for c in tree[0]["campaigns"]] == expected
+
+    twitch = inventory[0]._twitch
+    twitch.inventory = inventory
+    twitch.wanted_games = selector.get_wanted_games(settings, inventory)
+    twitch._channel_service = ChannelService(twitch)
+    service = WatchService(twitch)
+    ids = [1, 2] if linked else [2]
+    assert [game.id for game in twitch.wanted_games] == [*ids, 3]
+    order = TemporaryGameOrder()
+    order.set(["Next", "SHARED"])
+    assert _names(selector.get_wanted_game_tree(settings, inventory, order)) == ["Next", "SHARED"]
+    assert [g.id for g in selector.get_wanted_games(settings, inventory, order)] == [3, *ids]
+    assert service.can_watch(_channel(twitch, 100, {"id": "1", "name": "Shared"})) is linked
+    assert service.can_watch(_channel(twitch, 200, {"id": "2", "name": "Shared"}))
+    assert settings.games_to_watch == ["SHARED", "Next", "shared"]
 
 
 def test_live_fallback_is_watchable_without_live_priority_stream_then_yields_to_priority():

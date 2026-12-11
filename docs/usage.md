@@ -69,6 +69,10 @@ Fallback games with campaigns ending soonest are preferred. Account linking, rew
 types, ignored names, mining hours and other eligibility rules still apply. Manual
 channel selection retains its existing behavior.
 
+The Mining list matches category names without regard to case. If two Twitch categories
+share a name, they share one draggable queue row. The miner checks each eligible
+category's campaigns and channels separately.
+
 ## Reward types
 
 **Settings → Mining → Reward types** lists the four reward types. Untick a type to stop mining

@@ -323,7 +323,11 @@ lang/                # Translation JSON files (20 languages)
 - Available from v2.3.0, `priority_list_only` defaults to true. Disable it to append
   other eligible games to the runtime wanted queue without changing saved Mining list. Both modes use
   the same watch-drop, claim, expiry, mineability, benefit and campaign eligibility
-  guards; omit empty campaigns and games. Fallback games sort by earliest remaining
+  guards; omit empty campaigns and games. Match saved names case-insensitively but
+  group eligible campaigns by Twitch category ID, even when names coincide.
+  The dashboard reorders names. Combine same-name categories into one row there,
+  with null game ID and icon and the actual game ID on each campaign.
+  Fallback games sort by earliest remaining
   campaign end, then game name. Selected campaigns take precedence over fallback,
   including Special Events/IRL ACL channels streaming another category. Use
   `ChannelService.get_mining_priority()` for discovery and automatic switching;
