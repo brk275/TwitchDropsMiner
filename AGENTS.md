@@ -955,6 +955,9 @@ progress to an ignored drop while the miner intentionally targets another reward
   count in `grantCount` is not announced (claims were never seen live). Preserve confirmed
   increases when a campaign leaves Inventory or switches lanes. Keep pending grants on
   reload, clear them on account change, and never repeat a notification of uncertain outcome.
+  For rejected history metadata, a matching campaign and group with a validated count
+  covering the pending range may refresh the metadata even on an unselected lane.
+  Preserve the original entry and alert on disk errors after in-memory acceptance.
   Announcement errors log a fixed warning. This relies on `grantCount` rising when the goal is reached (the live
   run saw 0 -> 1 at 60/60).
   A reading without

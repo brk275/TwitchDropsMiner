@@ -72,6 +72,7 @@ class PendingGrantRange:
     drop: TimedDrop
     first: int
     last: int
+    needs_metadata: bool = False
 
 
 # Limit disk writes and external alerts per reconciliation, even for a long-lived campaign.
@@ -108,10 +109,12 @@ class RewardLedger:
                     budget -= 1
                     try:
                         if not pending.drop.record_grant(pending.first):
+                            pending.needs_metadata = not pending.drop.has_grant_entry(pending.first)
                             break
                     except Exception:
                         logger.warning("Reward grant announcement history could not be recorded")
                         break
+                    pending.needs_metadata = False
                     self.pending_alerts.append((pending.drop, pending.first))
                     pending.first += 1
                 if pending.first > pending.last:
@@ -421,6 +424,14 @@ class RewardCampaign(DropsCampaign):
         campaign.built_with_reading = progress is not None
         campaign._ledger = ledger
         drop = next(iter(campaign.drops))
+        # A rebuilt group may correct unreadable metadata without a new grant.
+        # Only accept a real count, never the fallback from the ledger.
+        pending = ledger.pending_history.get(drop.id)
+        if (
+            pending is not None and pending.needs_metadata
+            and pending.drop.campaign.id == campaign.id and counts.get(drop.id, 0) >= pending.last
+        ):
+            pending.drop = drop
         # The group has no drop title of its own. Match each reward as well as the event.
         drop.ignore_name_aliases = tuple(benefit.name for benefit in drop.benefits if benefit.name)
         return campaign
