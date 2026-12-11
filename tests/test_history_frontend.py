@@ -85,7 +85,8 @@ function setHistoryTbodyMessage() {}
 
 def test_clear_history_requires_confirmation_and_successful_response():
     result = run_javascript(["clearHistory"], """
-let historyRequestId = 0, historyCurrentPage = 2, historyTotal = 1, historyAllEntries = [{id:'keep'}];
+let historyRequestId = 0, historyStatsRequestId = 0, historyCurrentPage = 2, historyTotal = 1, historyAllEntries = [{id:'keep'}];
+const document = {getElementById: () => null};
 let historyStatsData = null, historyStatsVisible = false, confirm = false, ok = false, calls = 0;
 const window = {confirm: () => confirm};
 function historyText(key) { return key; }
@@ -110,3 +111,56 @@ function renderHistoryPagination() {}
     assert result == {"cancelledCalls": 0, "afterFailure": [{"id": "keep"}], "alerts": ["clear_error"],
                       "calls": 2, "entries": [], "total": 0, "page": 0, "historyRequestId": 1,
                       "historyStatsData": {"total_drops": 0, "by_game": {}, "by_month": {}}}
+
+
+@pytest.mark.parametrize("action", ["reopen", "clear", "hidden-clear", "failed-clear"])
+@pytest.mark.parametrize("late_error", [False, True])
+def test_history_stats_ignore_superseded_replies(action, late_error):
+    result = run_javascript(["toggleHistoryStats", "clearHistory"], """
+let historyRequestId = 0, historyStatsRequestId = 0, historyCurrentPage = 0, historyTotal = 1, historyAllEntries = [];
+let historyStatsVisible = false, historyStatsData = {total_drops: 7};
+const panel = {style: {}}, error = {textContent: 'old error'}, total = {textContent: '7'};
+const cleared = [];
+const document = {getElementById: id => ({
+    'stats-by-game': {replaceChildren: () => cleared.push('game')},
+    'stats-by-month': {replaceChildren: () => cleared.push('month')},
+    'history-stats-panel': panel, 'history-stats-error': error, 'stats-total': total
+})[id]};
+const window = {confirm: () => true};
+const alerts = [];
+function alert(message) { alerts.push(message); }
+function historyText(key) { return key; }
+function updateHistoryCount() {}
+function setHistoryTbodyMessage() {}
+function renderHistoryPagination() {}
+function renderHistoryStats(data) { total.textContent = String(data.total_drops); }
+const pending = [];
+function fetch(url, options) {
+    if (options?.method === 'DELETE') return Promise.resolve({ok: action !== 'failed-clear', status: 500});
+    return Promise.resolve({ok: true, json: () => new Promise((resolve, reject) => pending.push({resolve, reject}))});
+}
+""" + f"const action = {json.dumps(action)}, lateError = {json.dumps(late_error)};" + """
+(async () => {
+    const first = toggleHistoryStats();
+    await Promise.resolve();
+    if (action === 'reopen' || action === 'hidden-clear') await toggleHistoryStats();
+    if (action === 'reopen') {
+        const second = toggleHistoryStats();
+        await Promise.resolve();
+        pending[1].resolve({total_drops: 12});
+        await second;
+    } else {
+        await clearHistory();
+    }
+    if (lateError) pending[0].reject(new Error('old response'));
+    else pending[0].resolve({total_drops: 9});
+    await first;
+    process.stdout.write(JSON.stringify([historyStatsData.total_drops, total.textContent, error.textContent, alerts, cleared]));
+})();
+""")
+    assert result.pop() == (["game", "month"] if action in ("clear", "hidden-clear") else [])
+    if action == "failed-clear":
+        assert result == ([7, "7", "stats_error", ["clear_error"]] if late_error else [9, "9", "", ["clear_error"]])
+    else:
+        expected = 12 if action == "reopen" else 0
+        assert result == [expected, str(expected), "", []]
