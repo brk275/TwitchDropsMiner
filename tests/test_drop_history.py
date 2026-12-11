@@ -71,6 +71,52 @@ def test_record_and_total_count(tmp_path):
     assert history.total_count == 1
 
 
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("name", None),
+        ("name", "\ud800"),
+        ("required_minutes", True),
+        ("benefits", [_MockBenefit(1)]),
+    ],
+)
+def test_invalid_new_entry_cannot_poison_history(tmp_path, field, value):
+    history = _fresh_history(tmp_path)
+    campaign = _MockCampaign()
+    assert history.record(_MockDrop(), campaign)
+    target = tmp_path / HISTORY_FILENAME
+    original = target.read_bytes()
+
+    drop = _MockDrop()
+    setattr(drop, field, value)
+    assert not history.record(drop, campaign, "second")
+    assert history.total_count == 1
+    assert target.read_bytes() == original
+    assert DropHistory(tmp_path).total_count == 1
+
+    # The rejected ID must remain available for a valid retry.
+    assert history.record(_MockDrop(), campaign, "second")
+    entries = DropHistory(tmp_path).get_entries()
+    assert [entry["id"] for entry in entries] == ["second", _MockDrop.id]
+    assert not list(tmp_path.glob(f"{HISTORY_FILENAME}.bad*"))
+
+
+def test_invalid_entry_preserves_pending_write_for_retry(tmp_path, monkeypatch):
+    history = _fresh_history(tmp_path)
+    campaign = _MockCampaign()
+    with monkeypatch.context() as context:
+        context.setattr(history, "_save", lambda entries: False)
+        assert not history.record(_MockDrop(), campaign)
+
+    invalid = _MockDrop()
+    invalid.name = None
+    assert not history.record(invalid, campaign, "invalid")
+    assert not (tmp_path / HISTORY_FILENAME).exists()
+    assert history.record(_MockDrop(), campaign)
+    entries = DropHistory(tmp_path).get_entries()
+    assert [entry["id"] for entry in entries] == [_MockDrop.id]
+
+
 def test_persistence_across_instances(tmp_path):
     history = _fresh_history(tmp_path)
     history.record(_MockDrop(), _MockCampaign())

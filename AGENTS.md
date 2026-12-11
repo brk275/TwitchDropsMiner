@@ -1366,6 +1366,8 @@ by drop ID. The History tab provides game/date filters, pagination, statistics, 
 and confirmed local deletion. Date-only filters mean midnight UTC; aware timestamps
 preserve their instant. CSV attachment names use UTF-8 percent encoding with an ASCII
 fallback. History text is defined in `gui.history` for every locale and rendered as text.
+Validate new entries against the loader schema before appending, including UTF-8
+encodability. Reject invalid entries without changing pending writes or saved claims.
 The loader accepts UTF-8 with a BOM and preserves invalid or unsupported files as
 `.bad` backups with unique names. A failed read or backup disables writes for that
 run and leaves the original in place. Writes flush and sync a temporary snapshot

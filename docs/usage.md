@@ -249,6 +249,9 @@ names and includes a UTF-8 byte-order mark for spreadsheet compatibility.
 **Clear** deletes all entries in the current history, including records hidden by a
 filter. Twitch rewards and local recovery backups remain available.
 
+If a new history entry has invalid fields, TDM logs a warning and skips that entry
+without changing earlier records. This does not undo the claim on Twitch.
+
 On startup, TDM moves an invalid or unsupported history file to
 `data/drop_history.json.bad` or the next numbered backup and starts an empty history.
 Keep the backup for recovery. If TDM cannot read or move the file, it leaves the
