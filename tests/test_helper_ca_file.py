@@ -102,10 +102,30 @@ async def test_self_signed_certificate_requires_ca_file(tmp_path):
 
 @needs_openssl
 @pytest.mark.asyncio
-async def test_private_ca_trusts_server_certificate_it_signed(tmp_path):
+@pytest.mark.parametrize("distinct", [False, True])
+@pytest.mark.parametrize("repeat", range(3))
+async def test_private_ca_trusts_server_certificate_it_signed(tmp_path, monkeypatch, distinct, repeat):
+    original = extensions
+    def compare(directory, name, lines):
+        args = original(directory, name, lines)
+        if distinct and name == "ca":
+            cfg = Path(args[1])
+            cfg.write_text(cfg.read_text().replace("CN=TDM test", "CN=TDM test root"))
+        return args
+    monkeypatch.setattr(sys.modules[__name__], "extensions", compare)
     ca, cert, key = private_ca_chain(tmp_path)
+    for path in (ca, cert):
+        info = subprocess.check_output(["openssl", "x509", "-in", str(path), "-noout", "-text"], text=True)
+        print([line.strip() for line in info.splitlines() if "X509v3" in line or "Issuer:" in line or "Subject:" in line])
     async with tls_instance(cert, key) as destination:
-        assert (await connect(destination, ca)).expires_at == 1600
+        try:
+            assert (await connect(destination, ca)).expires_at == 1600
+        except SessionError as exc:
+            cause = exc.__context__
+            while cause is not None:
+                print(type(cause).__name__, getattr(cause, "verify_code", None), getattr(cause, "verify_message", None))
+                cause = cause.__context__
+            raise
 
 
 @needs_openssl
